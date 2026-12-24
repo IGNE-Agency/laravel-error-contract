@@ -23,6 +23,9 @@ final class ErrorContractServiceProvider extends ServiceProvider
     {
         $this->mergeConfigFrom(__DIR__.'/../config/error-contract.php', 'error-contract');
 
+        // Laravel gives its own middleware this setting by class name, so ours has to get it too.
+        $this->app->when(RequirePassword::class)->needs('$passwordTimeout')->giveConfig('auth.password_timeout');
+
         $this->callAfterResolving(Handler::class, function (Handler $handler): void {
             $handler->renderable($this->render(...));
         });

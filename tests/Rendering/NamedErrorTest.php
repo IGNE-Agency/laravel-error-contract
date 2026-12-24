@@ -60,6 +60,18 @@ it('lets a confirmed password through', function () {
     $this->withSession(['auth.password_confirmed_at' => time()])->getJson('/api/fixtures/settings')->assertNoContent();
 });
 
+it('asks for the password again after the configured timeout', function () {
+    config(['auth.password_timeout' => 900]);
+    Route::get('api/fixtures/settings', fn () => response()->noContent())->middleware(['web', 'password.confirm']);
+
+    $this->withSession(['auth.password_confirmed_at' => time() - 800])->getJson('/api/fixtures/settings')->assertNoContent();
+    $this->assertProblem(
+        $this->withSession(['auth.password_confirmed_at' => time() - 1000])->getJson('/api/fixtures/settings'),
+        423,
+        'password_confirmation_required',
+    );
+});
+
 it('answers a missing password confirmation outside the configured paths as Laravel always did', function () {
     Route::get('fixtures/settings', fn () => response()->noContent())->middleware(['web', 'password.confirm']);
 
