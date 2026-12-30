@@ -39,7 +39,7 @@ abstract class LaravelAuthTestCase extends Testbench
             'database.default' => 'testing',
             'fortify.views' => false,
             'fortify.limiters.login' => null,
-            'fortify.features' => [Features::twoFactorAuthentication(['confirm' => true, 'confirmPassword' => true])],
+            'fortify.features' => [Features::resetPasswords(), Features::twoFactorAuthentication(['confirm' => true, 'confirmPassword' => true])],
             'hashing.bcrypt.rounds' => 4,
             'mail.default' => 'array',
             'queue.default' => 'sync',

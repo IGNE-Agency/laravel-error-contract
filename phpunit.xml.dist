@@ -8,6 +8,9 @@
         <testsuite name="Rendering">
             <directory>tests/Rendering</directory>
         </testsuite>
+        <testsuite name="Validation">
+            <directory>tests/Validation</directory>
+        </testsuite>
         <testsuite name="Packages">
             <directory>tests/Packages</directory>
         </testsuite>
