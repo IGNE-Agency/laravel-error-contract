@@ -10,7 +10,9 @@ use Illuminate\Contracts\Support\Responsable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Context;
+use Illuminate\Validation\Rules\Password;
 use Illuminate\Validation\ValidationException;
+use Illuminate\Validation\Validator;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
@@ -96,14 +98,19 @@ final readonly class Problem implements Arrayable, Responsable
      * as more messages than rules, so when the input failed exactly one rule object the surplus
      * is its own. Any other message without a rule was added by hand and gets the `invalid` code.
      *
+     * Laravel's `Password` rule is such a rule object, and each of its messages is a requirement
+     * Laravel has a rule name for: it is answered as that rule (`min`, `password.mixed`), named by
+     * {@see PasswordFailures}.
+     *
      * @return array<string, list<array<string, mixed>>>
      */
     private static function validationErrors(ValidationException $exception): array
     {
-        $failedRules = $exception->validator->failed();
+        $validator = $exception->validator;
+        $failedRules = $validator->failed();
         $errors = [];
 
-        foreach ($exception->validator->errors()->toArray() as $input => $messages) {
+        foreach ($validator->errors()->toArray() as $input => $messages) {
             $rules = $failedRules[$input] ?? [];
             // The validator keys a failed rule object by its class and a string rule by its name.
             $ruleObjects = array_values(array_filter(array_keys($rules), static fn (string $rule): bool => str_contains($rule, '\\')));
@@ -111,11 +118,19 @@ final readonly class Problem implements Arrayable, Responsable
             $inputErrors = [];
 
             foreach ($rules as $rule => $parameters) {
-                $code = ValidationRules::code($rule);
-                $properties = ValidationRules::properties($code, array_values($parameters));
+                $requirements = $validator instanceof Validator && in_array($rule, $ruleObjects, true) && is_a($rule, Password::class, true)
+                    ? PasswordFailures::byMessage($validator, $input)
+                    : [];
 
                 foreach (array_splice($messages, 0, $ruleObjects === [$rule] ? 1 + $surplus : 1) as $message) {
-                    $inputErrors[] = array_filter(['validation_rule_code' => $code, 'message' => $message, 'properties' => $properties]);
+                    [$failed, $with] = $requirements[$message] ?? [$rule, array_values($parameters)];
+                    $code = ValidationRules::code($failed);
+
+                    $inputErrors[] = array_filter([
+                        'validation_rule_code' => $code,
+                        'message' => $message,
+                        'properties' => ValidationRules::properties($code, $with),
+                    ]);
                 }
             }
 

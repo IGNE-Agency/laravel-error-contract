@@ -14,8 +14,9 @@ use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
 /**
- * Answers every error on a configured path as RFC 9457 Problem Details. The package only renders:
- * it holds no documentation and knows no documentation tool.
+ * Answers every error on a configured path as RFC 9457 Problem Details. The package renders, and
+ * brings a validation rule whose failures tell which check failed ({@see PatternRule}): it holds no
+ * documentation and knows no documentation tool.
  */
 final class ErrorContractServiceProvider extends ServiceProvider
 {

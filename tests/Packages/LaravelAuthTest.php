@@ -10,6 +10,7 @@ use Igne\Auth\TwoFactor\Exceptions\TwoFactorRequiredException;
 use Igne\Auth\TwoFactor\Exceptions\TwoFactorSetupRequiredException;
 use Igne\ErrorContract\ProblemDetails;
 use Igne\ErrorContract\ProblemException;
+use Illuminate\Validation\Rules\Password;
 
 // The auth package needs Laravel 13; on an older Laravel it is not installed and there is nothing to test.
 if (! class_exists(AuthenticationServiceProvider::class)) {
@@ -49,6 +50,18 @@ it('answers wrong credentials as a validation problem on the e-mail address', fu
     $this->user();
 
     $this->assertValidationProblem($this->postJson('/api/auth/login', ['email' => 'jan@example.com', 'password' => 'wrong']), 'email');
+});
+
+it('answers each requirement a new password misses, although the request of the auth package uses the Password rule of Laravel', function () {
+    Password::defaults(static fn (): Password => Password::min(8)->mixedCase()->numbers());
+
+    $response = $this->postJson('/api/auth/reset-password', ['token' => 'token', 'email' => 'jan@example.com', 'password' => 'abc', 'password_confirmation' => 'abc']);
+
+    $this->assertValidationProblem($response, 'password')
+        ->assertJsonPath('errors.password.*.validation_rule_code', ['min', 'password.mixed', 'password.numbers'])
+        ->assertJsonPath('errors.password.0.properties', ['min' => 8]);
+})->after(function () {
+    Password::$defaultCallback = null;
 });
 
 it('answers a guest as unauthorized', function () {

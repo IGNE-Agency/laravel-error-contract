@@ -3,12 +3,18 @@
 declare(strict_types=1);
 
 use Igne\ErrorContract\AssignTraceId;
+use Igne\ErrorContract\Problem;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
+use Illuminate\Contracts\Validation\UncompromisedVerifier;
+use Illuminate\Http\Request;
 use Illuminate\Session\TokenMismatchException;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rules\Password;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
 it('answers a named error with its status, its message and the code of its class name', function () {
@@ -66,14 +72,111 @@ it('summarises a validation error with the message Laravel gives the exception',
         ->and($response->json('detail'))->toStartWith($response->json('errors.title.0.message'));
 });
 
-it('gives every message of a rule object the code of its class', function () {
-    $response = $this->postJson('/api/fixtures/articles', ['title' => 'Title', 'slug' => 'Upper', 'password' => '!!!']);
+it('gives the message of a rule object the code of its class', function () {
+    $response = $this->postJson('/api/fixtures/articles', ['title' => 'Title', 'slug' => 'Upper']);
 
-    $this->assertValidationProblem($response, ['slug', 'password'])
-        ->assertJsonCount(1, 'errors.slug')
-        ->assertJsonPath('errors.slug.0.validation_rule_code', 'lowercase')
-        ->assertJsonCount(3, 'errors.password')
-        ->assertJsonPath('errors.password.*.validation_rule_code', ['password', 'password', 'password']);
+    $this->assertValidationProblem($response, 'slug')
+        ->assertJsonPath('errors.slug', [['validation_rule_code' => 'lowercase', 'message' => 'The slug must be lowercase.']]);
+});
+
+it('answers each pattern a value does not match as a rule of its own, by the code of the pattern', function () {
+    $response = $this->postJson('/api/fixtures/articles', ['title' => 'Title', 'alias' => '2 Articles']);
+
+    $this->assertValidationProblem($response, 'alias')
+        ->assertJsonPath('errors.alias', [
+            ['validation_rule_code' => 'slug.characters', 'message' => 'The alias may only have lowercase letters, digits and dashes.'],
+            ['validation_rule_code' => 'slug.start', 'message' => 'The alias must start with a letter.'],
+        ]);
+});
+
+it('answers each requirement a password misses as the rule Laravel names it by, instead of the class of the Password rule', function () {
+    $response = $this->postJson('/api/fixtures/articles', ['title' => 'Title', 'password' => '!!!']);
+
+    $this->assertValidationProblem($response, 'password')
+        ->assertJsonPath('errors.password', [
+            ['validation_rule_code' => 'min', 'message' => __('validation.min.string', ['attribute' => 'password', 'min' => 8]), 'properties' => ['min' => 8]],
+            ['validation_rule_code' => 'password.letters', 'message' => __('validation.password.letters', ['attribute' => 'password'])],
+            ['validation_rule_code' => 'password.numbers', 'message' => __('validation.password.numbers', ['attribute' => 'password'])],
+        ]);
+});
+
+it('names the requirements of a password next to the other rules of its input', function () {
+    $response = $this->postJson('/api/fixtures/articles', ['title' => 'Title', 'new_password' => 'much-too-long-a-password']);
+
+    $this->assertValidationProblem($response, 'new_password')
+        ->assertJsonPath('errors.new_password.*.validation_rule_code', ['max', 'password.mixed', 'confirmed'])
+        ->assertJsonPath('errors.new_password.0.properties', ['max' => 12]);
+});
+
+it('names a password that is not a string by the string rule', function () {
+    $response = $this->postJson('/api/fixtures/articles', ['title' => 'Title', 'password' => 123]);
+
+    $this->assertValidationProblem($response, 'password')
+        ->assertJsonPath('errors.password.*.validation_rule_code', ['string', 'min']);
+});
+
+it('answers a leaked password as password.uncompromised, without looking it up again', function () {
+    $verifier = new class implements UncompromisedVerifier
+    {
+        public int $lookups = 0;
+
+        public function verify($data): bool
+        {
+            $this->lookups++;
+
+            return false;
+        }
+    };
+    $this->app->instance(UncompromisedVerifier::class, $verifier);
+
+    $response = $this->postJson('/api/fixtures/articles', ['title' => 'Title', 'leaked_password' => 'password123']);
+
+    $this->assertValidationProblem($response, 'leaked_password')
+        ->assertJsonPath('errors.leaked_password.*.validation_rule_code', ['password.uncompromised']);
+
+    expect($verifier->lookups)->toBe(1);
+});
+
+it('names a rule added to the Password rule by its own name, and keeps the code of the Password rule for one without a name', function () {
+    $response = $this->postJson('/api/fixtures/articles', ['title' => 'Title', 'pin' => '23']);
+
+    $this->assertValidationProblem($response, 'pin')
+        ->assertJsonPath('errors.pin', [
+            ['validation_rule_code' => 'min', 'message' => __('validation.min.string', ['attribute' => 'pin', 'min' => 4]), 'properties' => ['min' => 4]],
+            ['validation_rule_code' => 'starts_with', 'message' => __('validation.starts_with', ['attribute' => 'pin', 'values' => '1']), 'properties' => ['values' => ['1']]],
+            ['validation_rule_code' => 'password', 'message' => 'The pin is too easy to guess.'],
+        ]);
+});
+
+function problemOf(array $data, array $rules, array $messages = [], array $attributes = []): Problem
+{
+    $validator = Validator::make($data, $rules, $messages, $attributes);
+
+    expect($validator->fails())->toBeTrue();
+
+    return Problem::fromException(new ValidationException($validator), Request::create('/api/fixtures/articles', 'POST'));
+}
+
+it('names the requirement by the message the request gives it', function () {
+    $problem = problemOf(
+        ['account' => ['secret' => 'abc']],
+        ['account.secret' => [Password::min(8)->numbers()]],
+        ['account.secret.min' => 'Use at least :min characters.', 'account.secret.password.numbers' => 'Add a digit.'],
+        ['account.secret' => 'secret'],
+    );
+
+    expect($problem->errors)->toBe(['account.secret' => [
+        ['validation_rule_code' => 'min', 'message' => 'Use at least 8 characters.', 'properties' => ['min' => 8]],
+        ['validation_rule_code' => 'password.numbers', 'message' => 'Add a digit.'],
+    ]]);
+});
+
+it('names a password the rule itself requires by the required rule', function () {
+    $problem = problemOf([], ['recovery_password' => [Password::required()]]);
+
+    expect($problem->errors)->toBe(['recovery_password' => [
+        ['validation_rule_code' => 'required', 'message' => __('validation.required', ['attribute' => 'recovery password'])],
+    ]]);
 });
 
 it('gives a message added without a rule the invalid code', function () {
